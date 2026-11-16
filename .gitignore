@@ -1,0 +1,11 @@
+# Секреты и локальные настройки
+.env
+.env.*
+!.env.example
+.idea/
+.vscode/
+.tools/
+bin/
+*.log
+coverage.out
+*.test

@@ -1,0 +1,50 @@
+name: Backend CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_USER: gear_slot_ci
+          POSTGRES_PASSWORD: ci_ephemeral_password
+          POSTGRES_DB: gear_slot_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U gear_slot_ci -d gear_slot_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgres://gear_slot_ci:ci_ephemeral_password@127.0.0.1:5432/gear_slot_test?sslmode=disable
+      REQUIRE_DATABASE_TESTS: '1'
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Dependencies
+        run: go mod download
+      - name: Format
+        run: |
+          files=$(gofmt -l cmd internal migrations seeds tests)
+          if [ -n "$files" ]; then
+            printf '%s\n' "$files"
+            exit 1
+          fi
+      - name: Static analysis
+        run: go vet ./...
+      - name: Build
+        run: go build ./...
+      - name: Tests with PostgreSQL
+        run: go test -race ./... -count=1 -v
