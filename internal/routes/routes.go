@@ -35,6 +35,8 @@ func New(db *gorm.DB, tokens auth.Tokens) *gin.Engine {
 	api.POST("/auth/logout", h.Logout)
 	api.GET("/auth/me", h.Me)
 	api.GET("/equipment", h.ListEquipment)
+	api.GET("/equipment/:id", h.GetEquipment)
+	api.GET("/equipment/:id/availability", h.GetEquipmentAvailability)
 	api.POST("/equipment", middleware.RequireRole("admin"), h.CreateEquipment)
 	api.POST("/bookings", h.CreateBooking)
 	api.GET("/bookings", h.ListBookings)

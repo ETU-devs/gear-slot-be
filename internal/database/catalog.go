@@ -23,6 +23,12 @@ func ListEquipment(ctx context.Context, db *gorm.DB, search, status string) ([]m
 	return result, err
 }
 
+func EquipmentByID(ctx context.Context, db *gorm.DB, id uint64) (models.Equipment, error) {
+	var item models.Equipment
+	err := db.WithContext(ctx).First(&item, id).Error
+	return item, err
+}
+
 func AddEquipment(ctx context.Context, db *gorm.DB, item *models.Equipment) error {
 	return db.WithContext(ctx).Create(item).Error
 }

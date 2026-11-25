@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"time"
 
 	"github.com/ETU-devs/gear-slot-be/internal/models"
 	"gorm.io/gorm"
@@ -35,6 +36,35 @@ func CreateBooking(ctx context.Context, db *gorm.DB, b *models.Booking) error {
 		}
 		return tx.Create(b).Error
 	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+}
+
+type BusyInterval struct {
+	StartTime time.Time `json:"start_time"`
+	EndTime   time.Time `json:"end_time"`
+}
+
+func ListBusyIntervals(ctx context.Context, db *gorm.DB, equipmentID uint64, from, to time.Time) ([]BusyInterval, error) {
+	// Брони хранятся с точностью до микросекунд. Для строгих сравнений с ними
+	// округление from вниз и to вверх сохраняет точные границы пересечения.
+	fromFloor := from.Truncate(time.Microsecond)
+	toCeil := to.Truncate(time.Microsecond)
+	if toCeil.Before(to) {
+		toCeil = toCeil.Add(time.Microsecond)
+	}
+
+	intervals := make([]BusyInterval, 0)
+	err := db.WithContext(ctx).Model(&models.Booking{}).
+		Select("start_time", "end_time").
+		Where("equipment_id = ? AND start_time < ? AND end_time > ?", equipmentID, toCeil, fromFloor).
+		Order("start_time ASC").Find(&intervals).Error
+	if err != nil {
+		return nil, err
+	}
+	for i := range intervals {
+		intervals[i].StartTime = intervals[i].StartTime.UTC()
+		intervals[i].EndTime = intervals[i].EndTime.UTC()
+	}
+	return intervals, nil
 }
 
 func ListBookings(ctx context.Context, db *gorm.DB, userID uint64) ([]models.Booking, error) {

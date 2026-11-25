@@ -186,6 +186,8 @@ go build -o bin/api ./cmd/api
 | GET | /api/auth/me | user/admin | 200: User с role |
 | POST | /api/auth/logout | user/admin | 204 без тела |
 | GET | /api/equipment?search=projector&status=available | user/admin | 200: массив Equipment |
+| GET | /api/equipment/:id | user/admin | 200: объект Equipment |
+| GET | /api/equipment/:id/availability | user/admin | 200: занятые интервалы за период |
 | POST | /api/equipment | admin | 201: Equipment |
 | POST | /api/bookings | user/admin | 201: Booking |
 | GET | /api/bookings | user/admin | 200: массив своих Booking |
@@ -266,6 +268,75 @@ curl -i http://localhost:8080/api/equipment \
 
 Ответ 201 — созданный Equipment. name обязателен, после удаления пробелов не пустой, максимум 200 символов; description до 10000 символов; status обязателен. Без JWT — 401, для user — 403. available означает исправность и возможность бронировать, а не свободность всех временных интервалов.
 
+### Подробная информация об оборудовании
+
+`GET /api/equipment/:id` возвращает название, описание, текущий статус и даты создания и обновления оборудования. Запрос требует Bearer JWT с активной сессией пользователя с ролью `user` или `admin`. ID должен быть целым числом от 1 до 9223372036854775807.
+
+```bash
+curl -i http://localhost:8080/api/equipment/1 \
+ -H "Authorization: Bearer $TOKEN"
+```
+
+Пример ответа с HTTP 200.
+
+```json
+{
+  "id": 1,
+  "name": "Projector Epson",
+  "description": "Проектор для аудитории",
+  "status": "available",
+  "created_at": "2030-01-01T09:00:00Z",
+  "updated_at": "2030-01-01T09:00:00Z"
+}
+```
+
+| Код | Причина | Поле `error` |
+|---|---|---|
+| 400 | Некорректный ID | `некорректный идентификатор оборудования` |
+| 401 | JWT отсутствует, недействителен или сессия завершена | Сообщение JWT middleware, например `требуется Bearer JWT` |
+| 404 | Оборудование с указанным ID отсутствует | `оборудование не найдено` |
+| 500 | Ошибка базы данных | `ошибка базы данных` |
+
+Для страницы Nuxt `/equipment/[id]` Nitro передаёт заголовок `Authorization: Bearer <JWT>` в Go API и сохраняет HTTP-статус ответа. Одного запроса достаточно для отображения деталей. Статус `maintenance` возвращается с HTTP 200 и позволяет показать детали с недоступной кнопкой бронирования. Попытка бронирования такого оборудования через `POST /api/bookings` возвращает HTTP 409.
+
+### Занятые интервалы оборудования
+
+`GET /api/equipment/:id/availability` возвращает бронирования оборудования за запрошенный период. Нужен Bearer JWT с активной сессией пользователя с ролью `user` или `admin`. Эндпоинт также доступен для оборудования со статусом `maintenance`.
+
+Укажите `from` и `to` ровно по одному разу. Оба параметра принимают даты в формате RFC 3339 с `Z` или явным смещением, например `+03:00`. Допускается до девяти знаков в дробной части секунды. `from` должен быть строго раньше `to`. Ответ содержит даты в UTC.
+
+```bash
+curl -i -G 'http://localhost:8080/api/equipment/1/availability' \
+  -H "Authorization: Bearer $TOKEN" \
+  --data-urlencode 'from=2026-12-01T00:00:00Z' \
+  --data-urlencode 'to=2026-12-02T00:00:00Z'
+```
+
+Пример ответа с HTTP 200.
+
+```json
+{
+  "equipment_id": 1,
+  "from": "2026-12-01T00:00:00Z",
+  "to": "2026-12-02T00:00:00Z",
+  "busy_intervals": [
+    {"start_time": "2026-12-01T09:00:00Z", "end_time": "2026-12-01T11:00:00Z"},
+    {"start_time": "2026-12-01T14:00:00Z", "end_time": "2026-12-01T16:30:00Z"}
+  ]
+}
+```
+
+Интервалы полуоткрытые: `[start_time, end_time)`. Бронь попадает в ответ, если `start_time < to AND end_time > from`. Соприкасающиеся границы не считаются пересечением. API возвращает исходные границы каждой брони в порядке возрастания `start_time`. Если пересечений нет, `busy_intervals` равен `[]`. Каждый элемент содержит только `start_time` и `end_time`.
+
+| Код | Причина |
+|---|---|
+| 400 | Некорректный ID, диапазон либо отсутствующий, повторный или неизвестный параметр |
+| 401 | JWT отсутствует, недействителен или сессия завершена |
+| 404 | Оборудование с указанным ID отсутствует |
+| 500 | Ошибка базы данных |
+
+Для `/equipment/[id]` передавайте через Nitro JWT и границы выбранного дня с часовым поясом пользователя. Повторяйте запрос после смены даты, успешного бронирования или ответа `409` при создании брони. `POST /api/bookings` заново проверяет пересечения при записи.
+
 ### Бронирования
 
 ```bash
@@ -322,7 +393,7 @@ go build ./...
 
 TEST_DATABASE_URL должен указывать на отдельную базу с именем, заканчивающимся `_test`; тесты не используют DATABASE_URL. Внутри неё каждый тест создаёт уникальную схему, применяет SQL-миграции, а затем удаляет только свою схему. Роль должна иметь CREATE в тестовой базе. Без TEST_DATABASE_URL интеграционные тесты пропускаются; REQUIRE_DATABASE_TESTS=1 превращает это в ошибку (как в CI).
 
-Тесты: TestRegistrationAndAuth, TestEquipmentAndRBAC, TestBookings, TestConcurrentBookings, TestSeedIdempotent, TestMigrationPreservesLegacyData; отдельно JWT и безопасная ошибка подключения сервера. Конкурентный тест делает три раунда по десять запросов: ожидается одна 201 и девять 409, в БД ровно одна запись.
+Тесты: TestRegistrationAndAuth, TestEquipmentAndRBAC, TestEquipmentAvailability, TestBookings, TestConcurrentBookings, TestSeedIdempotent, TestMigrationPreservesLegacyData; отдельно JWT и безопасная ошибка подключения сервера. Конкурентный тест делает три раунда по десять запросов от двух пользователей: ожидается одна 201 и девять 409, в БД ровно одна запись.
 
 Дополнительная проверка при наличии GCC/Clang:
 

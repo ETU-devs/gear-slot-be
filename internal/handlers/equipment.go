@@ -1,13 +1,18 @@
 package handlers
 
 import (
+	"errors"
+	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/ETU-devs/gear-slot-be/internal/database"
 	"github.com/ETU-devs/gear-slot-be/internal/models"
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 func (h Handler) ListEquipment(c *gin.Context) {
@@ -33,6 +38,75 @@ func (h Handler) ListEquipment(c *gin.Context) {
 		return
 	}
 	c.JSON(200, items)
+}
+
+func (h Handler) GetEquipment(c *gin.Context) {
+	id, ok := pathID(c, "некорректный идентификатор оборудования")
+	if !ok {
+		return
+	}
+
+	item, err := database.EquipmentByID(c.Request.Context(), h.DB, id)
+	switch {
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		fail(c, http.StatusNotFound, "оборудование не найдено")
+	case err != nil:
+		fail(c, http.StatusInternalServerError, "ошибка базы данных")
+	default:
+		c.JSON(http.StatusOK, item)
+	}
+}
+
+func (h Handler) GetEquipmentAvailability(c *gin.Context) {
+	id, ok := pathID(c, "некорректный идентификатор оборудования")
+	if !ok {
+		return
+	}
+
+	query, err := url.ParseQuery(c.Request.URL.RawQuery)
+	if err != nil || len(query) != 2 || len(query["from"]) != 1 || len(query["to"]) != 1 {
+		fail(c, http.StatusBadRequest, "требуются одиночные параметры from и to")
+		return
+	}
+	from, fromOK := parseAvailabilityTime(query.Get("from"))
+	to, toOK := parseAvailabilityTime(query.Get("to"))
+	if !fromOK || !toOK || !from.Before(to) {
+		fail(c, http.StatusBadRequest, "ожидается диапазон RFC 3339, где from раньше to")
+		return
+	}
+
+	ctx := c.Request.Context()
+	if _, err := database.EquipmentByID(ctx, h.DB, id); err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			fail(c, http.StatusNotFound, "оборудование не найдено")
+		} else {
+			fail(c, http.StatusInternalServerError, "ошибка базы данных")
+		}
+		return
+	}
+	intervals, err := database.ListBusyIntervals(ctx, h.DB, id, from, to)
+	if err != nil {
+		fail(c, http.StatusInternalServerError, "ошибка базы данных")
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"equipment_id":   id,
+		"from":           from,
+		"to":             to,
+		"busy_intervals": intervals,
+	})
+}
+
+// time.Parse допускает некоторые отклонения от RFC 3339 в записи времени и смещения.
+var availabilityTimestamp = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,9})?([Zz]|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$`)
+
+func parseAvailabilityTime(value string) (time.Time, bool) {
+	if !availabilityTimestamp.MatchString(value) {
+		return time.Time{}, false
+	}
+	parsed, err := time.Parse(time.RFC3339, strings.ToUpper(value))
+	utc := parsed.UTC()
+	return utc, err == nil && utc.Year() >= 1 && utc.Year() <= 9999
 }
 
 func (h Handler) CreateEquipment(c *gin.Context) {

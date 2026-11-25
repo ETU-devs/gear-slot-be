@@ -40,10 +40,10 @@ func decode(c *gin.Context, dst any) bool {
 	return true
 }
 
-func pathID(c *gin.Context) (uint64, bool) {
+func pathID(c *gin.Context, invalidMessage string) (uint64, bool) {
 	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil || id == 0 || id > 1<<63-1 {
-		fail(c, 400, "некорректный ID")
+		fail(c, 400, invalidMessage)
 		return 0, false
 	}
 	return id, true

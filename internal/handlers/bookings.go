@@ -50,7 +50,7 @@ func (h Handler) ListBookings(c *gin.Context) {
 	c.JSON(200, result)
 }
 func (h Handler) GetBooking(c *gin.Context) {
-	id, ok := pathID(c)
+	id, ok := pathID(c, "некорректный ID")
 	if !ok {
 		return
 	}
@@ -62,7 +62,7 @@ func (h Handler) GetBooking(c *gin.Context) {
 	c.JSON(200, b)
 }
 func (h Handler) DeleteBooking(c *gin.Context) {
-	id, ok := pathID(c)
+	id, ok := pathID(c, "некорректный ID")
 	if !ok {
 		return
 	}

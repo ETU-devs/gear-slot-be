@@ -209,7 +209,15 @@ func TestEquipmentAndRBAC(t *testing.T) {
 	if err := f.db.First(&stored, item.ID).Error; err != nil || stored.Name != item.Name {
 		t.Fatal("созданный предмет не найден в БД")
 	}
-	f.request("POST", "/api/equipment", `{"name":"projector Broken","status":"maintenance"}`, token, 201)
+	path := fmt.Sprintf("/api/equipment/%d", item.ID)
+	var details models.Equipment
+	mustJSON(t, f.request("GET", path, "", token, 200), &details)
+	if details.ID != stored.ID || details.Name != stored.Name || details.Description != stored.Description ||
+		details.Status != stored.Status || !details.CreatedAt.Equal(stored.CreatedAt) || !details.UpdatedAt.Equal(stored.UpdatedAt) {
+		t.Fatalf("неверные данные оборудования: %+v", details)
+	}
+	var maintenance models.Equipment
+	mustJSON(t, f.request("POST", "/api/equipment", `{"name":"projector Broken","status":"maintenance"}`, token, 201), &maintenance)
 	f.request("POST", "/api/equipment", `{"name":"Laptop 100%","status":"available"}`, token, 201)
 	for _, bad := range []string{`{"name":" ","status":"available"}`, `{"name":"Camera","status":"busy"}`, `{"name":"Camera"}`, `{"name":"Camera","status":"available","seed_key":"x"}`, `{"name":"` + strings.Repeat("a", 201) + `","status":"available"}`} {
 		f.request("POST", "/api/equipment", bad, token, 400)
@@ -236,6 +244,38 @@ func TestEquipmentAndRBAC(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.request("POST", "/api/equipment", body, token, 403)
+	f.request("GET", path, "", token, 200)
+	var maintenanceDetails models.Equipment
+	mustJSON(t, f.request("GET", fmt.Sprintf("/api/equipment/%d", maintenance.ID), "", token, 200), &maintenanceDetails)
+	if maintenanceDetails.ID != maintenance.ID || maintenanceDetails.Status != models.Maintenance {
+		t.Fatalf("неверные данные оборудования на обслуживании: %+v", maintenanceDetails)
+	}
+	f.request("GET", path, "", "", 401)
+	for _, tc := range []struct {
+		id      string
+		status  int
+		message string
+	}{
+		{"abc", 400, "некорректный идентификатор оборудования"},
+		{"0", 400, "некорректный идентификатор оборудования"},
+		{"-1", 400, "некорректный идентификатор оборудования"},
+		{"9223372036854775808", 400, "некорректный идентификатор оборудования"},
+		{"9223372036854775807", 404, "оборудование не найдено"},
+		{"999999", 404, "оборудование не найдено"},
+	} {
+		response := f.request("GET", "/api/equipment/"+tc.id, "", token, tc.status)
+		if want := fmt.Sprintf(`{"error":%q}`, tc.message); string(response) != want {
+			t.Errorf("ID %s: ответ %s, ожидался %s", tc.id, response, want)
+		}
+	}
+
+	// Переименование таблицы в изолированной тестовой схеме сохраняет работающую авторизацию.
+	if err := f.db.Exec("ALTER TABLE equipment RENAME TO equipment_unavailable").Error; err != nil {
+		t.Fatal(err)
+	}
+	if response := f.request("GET", path, "", token, 500); string(response) != `{"error":"ошибка базы данных"}` {
+		t.Fatalf("неверный ответ при ошибке базы данных: %s", response)
+	}
 }
 
 func TestBookings(t *testing.T) {
@@ -294,6 +334,8 @@ func TestBookings(t *testing.T) {
 func TestConcurrentBookings(t *testing.T) {
 	f := setup(t)
 	_, token := f.account("concurrent@example.com")
+	_, otherToken := f.account("concurrent-other@example.com")
+	tokens := []string{token, otherToken}
 	// Несколько раундов на новом предмете. Участники стартуют через общий барьер.
 	for round := 0; round < 3; round++ {
 		item := f.item(models.Available)
@@ -304,7 +346,11 @@ func TestConcurrentBookings(t *testing.T) {
 		var wg sync.WaitGroup
 		for i := 0; i < n; i++ {
 			wg.Add(1)
-			go func() { defer wg.Done(); <-start; codes <- f.call("POST", "/api/bookings", body, token).Code }()
+			go func(token string) {
+				defer wg.Done()
+				<-start
+				codes <- f.call("POST", "/api/bookings", body, token).Code
+			}(tokens[i%len(tokens)])
 		}
 		close(start)
 		wg.Wait()
