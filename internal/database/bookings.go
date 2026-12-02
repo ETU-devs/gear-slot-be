@@ -14,6 +14,7 @@ import (
 var (
 	ErrUnavailable = errors.New("оборудование находится на обслуживании")
 	ErrConflict    = errors.New("оборудование уже забронировано на выбранный интервал")
+	ErrForbidden   = errors.New("нет прав на изменение этой записи")
 )
 
 func CreateBooking(ctx context.Context, db *gorm.DB, b *models.Booking) error {
@@ -36,6 +37,57 @@ func CreateBooking(ctx context.Context, db *gorm.DB, b *models.Booking) error {
 		}
 		return tx.Create(b).Error
 	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+}
+
+// RescheduleBooking атомарно проверяет владельца и пересечения и переносит бронь.
+// Блокировка строки оборудования — та же точка сериализации, что в CreateBooking.
+func RescheduleBooking(ctx context.Context, db *gorm.DB, id, userID uint64, start, end time.Time) (models.Booking, error) {
+	var result models.Booking
+	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// 1. Загружаем бронь и проверяем владельца.
+		var b models.Booking
+		if err := tx.First(&b, id).Error; err != nil {
+			return err // gorm.ErrRecordNotFound -> 404
+		}
+		if b.UserID != userID {
+			return ErrForbidden
+		}
+
+		// 2. Блокируем строку оборудования: та же сериализация, что в CreateBooking.
+		var item models.Equipment
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&item, b.EquipmentID).Error; err != nil {
+			return err
+		}
+		if item.Status != models.Available {
+			return ErrUnavailable
+		}
+
+		// 3. Проверка пересечений, исключая текущую бронь.
+		var count int64
+		if err := tx.Model(&models.Booking{}).
+			Where("equipment_id = ? AND id <> ? AND start_time < ? AND end_time > ?",
+				b.EquipmentID, b.ID, end, start).
+			Count(&count).Error; err != nil {
+			return err
+		}
+		if count > 0 {
+			return ErrConflict
+		}
+
+		// 4. Обновляем только после всех проверок — транзакция закоммитится целиком.
+		if err := tx.Model(&b).Updates(map[string]any{
+			"start_time": start.UTC(),
+			"end_time":   end.UTC(),
+		}).Error; err != nil {
+			return err
+		}
+		result = b
+		return nil
+	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return models.Booking{}, err
+	}
+	return result, nil
 }
 
 type BusyInterval struct {
