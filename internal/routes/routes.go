@@ -41,6 +41,7 @@ func New(db *gorm.DB, tokens auth.Tokens) *gin.Engine {
 	api.POST("/bookings", h.CreateBooking)
 	api.GET("/bookings", h.ListBookings)
 	api.GET("/bookings/:id", h.GetBooking)
+	api.PATCH("/bookings/:id", h.UpdateBooking)
 	api.DELETE("/bookings/:id", h.DeleteBooking)
 	return r
 }

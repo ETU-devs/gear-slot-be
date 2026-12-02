@@ -14,11 +14,20 @@ func bookingError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		fail(c, 404, "оборудование или бронирование не найдено")
+	case errors.Is(err, database.ErrForbidden):
+		fail(c, 403, err.Error())
 	case errors.Is(err, database.ErrConflict), errors.Is(err, database.ErrUnavailable):
 		fail(c, 409, err.Error())
 	default:
 		fail(c, 500, "ошибка базы данных")
 	}
+}
+
+// validInterval проверяет порядок и точность времени, совместимые с PostgreSQL.
+func validInterval(start, end time.Time) bool {
+	return start.Before(end) &&
+		start.Year() >= 1 && end.Year() <= 9999 &&
+		start.Nanosecond()%1000 == 0 && end.Nanosecond()%1000 == 0
 }
 func (h Handler) CreateBooking(c *gin.Context) {
 	var in struct {
@@ -30,7 +39,7 @@ func (h Handler) CreateBooking(c *gin.Context) {
 		return
 	}
 	// PostgreSQL хранит микросекунды: отклоняем потерю точности, а не меняем интервал молча.
-	if !in.StartTime.Before(in.EndTime) || in.StartTime.Year() < 1 || in.EndTime.Year() > 9999 || in.StartTime.Nanosecond()%1000 != 0 || in.EndTime.Nanosecond()%1000 != 0 {
+	if !validInterval(in.StartTime, in.EndTime) {
 		fail(c, 400, "start_time должен быть раньше end_time; точность — до микросекунд")
 		return
 	}
@@ -40,6 +49,29 @@ func (h Handler) CreateBooking(c *gin.Context) {
 		return
 	}
 	c.JSON(201, b)
+}
+func (h Handler) UpdateBooking(c *gin.Context) {
+	id, ok := pathID(c, "некорректный ID")
+	if !ok {
+		return
+	}
+	var in struct {
+		StartTime time.Time `json:"start_time" binding:"required"`
+		EndTime   time.Time `json:"end_time" binding:"required"`
+	}
+	if !decode(c, &in) {
+		return
+	}
+	if !validInterval(in.StartTime, in.EndTime) {
+		fail(c, 400, "start_time должен быть раньше end_time; точность — до микросекунд")
+		return
+	}
+	b, err := database.RescheduleBooking(c.Request.Context(), h.DB, id, userID(c), in.StartTime, in.EndTime)
+	if err != nil {
+		bookingError(c, err)
+		return
+	}
+	c.JSON(200, b)
 }
 func (h Handler) ListBookings(c *gin.Context) {
 	result, err := database.ListBookings(c.Request.Context(), h.DB, userID(c))
