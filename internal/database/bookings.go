@@ -121,7 +121,8 @@ func ListBusyIntervals(ctx context.Context, db *gorm.DB, equipmentID uint64, fro
 
 func ListBookings(ctx context.Context, db *gorm.DB, userID uint64) ([]models.Booking, error) {
 	result := make([]models.Booking, 0)
-	err := db.WithContext(ctx).Where("user_id = ?", userID).Order("id ASC").Find(&result).Error
+	err := db.WithContext(ctx).Preload("Equipment").
+		Where("user_id = ?", userID).Order("start_time ASC").Find(&result).Error
 	return result, err
 }
 func OwnBooking(ctx context.Context, db *gorm.DB, id, userID uint64) (models.Booking, error) {
