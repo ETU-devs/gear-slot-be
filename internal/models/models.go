@@ -37,6 +37,7 @@ type Booking struct {
 	EndTime     time.Time `json:"end_time"`
 	CreatedAt   time.Time `json:"created_at"`
 	UpdatedAt   time.Time `json:"updated_at"`
+	Equipment   Equipment `gorm:"foreignKey:EquipmentID" json:"equipment,omitempty"`
 }
 
 // Сессия хранит только случайный jti, но не сам JWT.

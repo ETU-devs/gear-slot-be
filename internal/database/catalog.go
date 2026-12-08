@@ -32,3 +32,27 @@ func EquipmentByID(ctx context.Context, db *gorm.DB, id uint64) (models.Equipmen
 func AddEquipment(ctx context.Context, db *gorm.DB, item *models.Equipment) error {
 	return db.WithContext(ctx).Create(item).Error
 }
+
+// UpdateEquipment обновляет переданные поля; nil-поля не трогаются.
+func UpdateEquipment(ctx context.Context, db *gorm.DB, id uint64, name, description, status *string) (models.Equipment, error) {
+	var item models.Equipment
+	if err := db.WithContext(ctx).First(&item, id).Error; err != nil {
+		return models.Equipment{}, err
+	}
+	updates := map[string]any{}
+	if name != nil {
+		updates["name"] = *name
+	}
+	if description != nil {
+		updates["description"] = *description
+	}
+	if status != nil {
+		updates["status"] = *status
+	}
+	if len(updates) > 0 {
+		if err := db.WithContext(ctx).Model(&item).Updates(updates).Error; err != nil {
+			return models.Equipment{}, err
+		}
+	}
+	return item, nil
+}

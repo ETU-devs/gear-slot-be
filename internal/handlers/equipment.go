@@ -130,3 +130,35 @@ func (h Handler) CreateEquipment(c *gin.Context) {
 	}
 	c.JSON(201, item)
 }
+
+func (h Handler) UpdateEquipment(c *gin.Context) {
+	id, ok := pathID(c, "некорректный идентификатор оборудования")
+	if !ok {
+		return
+	}
+	var in struct {
+		Name        *string `json:"name" binding:"omitempty,max=200"`
+		Description *string `json:"description" binding:"omitempty,max=10000"`
+		Status      *string `json:"status" binding:"omitempty,oneof=available maintenance"`
+	}
+	if !decode(c, &in) {
+		return
+	}
+	if in.Name != nil {
+		trimmed := strings.TrimSpace(*in.Name)
+		if trimmed == "" {
+			fail(c, 400, "name не должен быть пустым")
+			return
+		}
+		in.Name = &trimmed
+	}
+	item, err := database.UpdateEquipment(c.Request.Context(), h.DB, id, in.Name, in.Description, in.Status)
+	switch {
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		fail(c, 404, "оборудование не найдено")
+	case err != nil:
+		fail(c, 500, "ошибка базы данных")
+	default:
+		c.JSON(200, item)
+	}
+}
