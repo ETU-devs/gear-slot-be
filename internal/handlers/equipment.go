@@ -162,3 +162,26 @@ func (h Handler) UpdateEquipment(c *gin.Context) {
 		c.JSON(200, item)
 	}
 }
+
+// parseCatalogFilters разбирает одиночные query-параметры search и status.
+// При ошибке отвечает 400 и возвращает ok=false.
+func parseCatalogFilters(c *gin.Context) (search, status string, ok bool) {
+	query, err := url.ParseQuery(c.Request.URL.RawQuery)
+	if err != nil {
+		fail(c, 400, "некорректные параметры запроса")
+		return "", "", false
+	}
+	for k, v := range query {
+		if (k != "search" && k != "status") || len(v) != 1 {
+			fail(c, 400, "допустимы только одиночные параметры search и status")
+			return "", "", false
+		}
+	}
+	search = strings.TrimSpace(query.Get("search"))
+	status = query.Get("status")
+	if utf8.RuneCountInString(search) > 200 || (status != "" && status != models.Available && status != models.Maintenance) {
+		fail(c, 400, "некорректный search или status")
+		return "", "", false
+	}
+	return search, status, true
+}

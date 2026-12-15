@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/ETU-devs/gear-slot-be/internal/models"
@@ -140,4 +141,28 @@ func CancelBooking(ctx context.Context, db *gorm.DB, id, userID uint64) error {
 		return gorm.ErrRecordNotFound
 	}
 	return nil
+}
+
+type BookingFilter struct {
+	Search string
+	From   *time.Time
+	To     *time.Time
+}
+
+func ListBookingsFiltered(ctx context.Context, db *gorm.DB, userID uint64, f BookingFilter) ([]models.Booking, error) {
+	result := make([]models.Booking, 0)
+	q := db.WithContext(ctx).Where("user_id = ?", userID)
+	if f.Search != "" {
+		escaped := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(f.Search)
+		q = q.Joins("JOIN equipment ON equipment.id = bookings.equipment_id").
+			Where("equipment.name ILIKE ?", "%"+escaped+"%")
+	}
+	if f.From != nil {
+		q = q.Where("bookings.end_time > ?", *f.From)
+	}
+	if f.To != nil {
+		q = q.Where("bookings.start_time < ?", *f.To)
+	}
+	err := q.Preload("Equipment").Order("bookings.start_time ASC").Find(&result).Error
+	return result, err
 }

@@ -8,7 +8,7 @@ import (
 	"gorm.io/gorm"
 )
 
-var versions = []string{"001_init", "002_gear_slot"}
+var versions = []string{"001_init", "002_gear_slot", "003_favorites"}
 
 // Up применяет все новые миграции; down откатывает только последнюю версию.
 // Миграции 001 не изменяются: данные прежней предметной области сохраняются.

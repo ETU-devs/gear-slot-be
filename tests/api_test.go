@@ -431,13 +431,27 @@ func TestMigrationPreservesLegacyData(t *testing.T) {
 			t.Fatal("потеря старых данных", table)
 		}
 	}
+	// После добавления 003_favorites первый down откатывает именно её, а не 002.
+	if err := database.Migrate(ctx, db, "down"); err != nil {
+		t.Fatal(err)
+	}
+	if db.Migrator().HasTable("favorites") || !db.Migrator().HasTable("equipment") {
+		t.Fatal("down должен откатить только 003")
+	}
+
+	// Второй down откатывает 002, оставляя 001 (tasks, users, sessions).
 	if err := database.Migrate(ctx, db, "down"); err != nil {
 		t.Fatal(err)
 	}
 	if db.Migrator().HasTable("equipment") || !db.Migrator().HasTable("tasks") {
-		t.Fatal("down должен откатить только 002")
+		t.Fatal("down должен откатить 002")
 	}
+
+	// up возвращает 002 и 003.
 	if err := database.Migrate(ctx, db, "up"); err != nil {
 		t.Fatal(err)
+	}
+	if !db.Migrator().HasTable("equipment") || !db.Migrator().HasTable("favorites") {
+		t.Fatal("up должен вернуть 002 и 003")
 	}
 }
