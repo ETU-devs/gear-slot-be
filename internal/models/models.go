@@ -46,3 +46,11 @@ type Session struct {
 	UserID    uint64
 	ExpiresAt time.Time
 }
+
+type Favorite struct {
+	UserID      uint64 `gorm:"primaryKey"`
+	EquipmentID uint64 `gorm:"primaryKey"`
+	CreatedAt   time.Time
+}
+
+func (Favorite) TableName() string { return "favorites" }

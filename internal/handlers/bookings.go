@@ -2,7 +2,9 @@ package handlers
 
 import (
 	"errors"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ETU-devs/gear-slot-be/internal/database"
 	"github.com/ETU-devs/gear-slot-be/internal/models"
@@ -74,7 +76,35 @@ func (h Handler) UpdateBooking(c *gin.Context) {
 	c.JSON(200, b)
 }
 func (h Handler) ListBookings(c *gin.Context) {
-	result, err := database.ListBookings(c.Request.Context(), h.DB, userID(c))
+	search := strings.TrimSpace(c.Query("search"))
+	if utf8.RuneCountInString(search) > 200 {
+		fail(c, 400, "некорректный search")
+		return
+	}
+	var from, to *time.Time
+	if v := c.Query("from"); v != "" {
+		t, ok := parseAvailabilityTime(v)
+		if !ok {
+			fail(c, 400, "некорректный from")
+			return
+		}
+		from = &t
+	}
+	if v := c.Query("to"); v != "" {
+		t, ok := parseAvailabilityTime(v)
+		if !ok {
+			fail(c, 400, "некорректный to")
+			return
+		}
+		to = &t
+	}
+	if from != nil && to != nil && !from.Before(*to) {
+		fail(c, 400, "from должен быть раньше to")
+		return
+	}
+	result, err := database.ListBookingsFiltered(c.Request.Context(), h.DB, userID(c), database.BookingFilter{
+		Search: search, From: from, To: to,
+	})
 	if err != nil {
 		bookingError(c, err)
 		return
